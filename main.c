@@ -9,10 +9,18 @@ void limparBuffer() {
 }
 
 int main() {
-    Grafo *gps = criarGrafo(10);
+    Grafo *gps = criarGrafo(32);
     if (gps == NULL) {
         printf("Erro critico ao inicializar o sistema!\n");
         return 1;
+    }
+
+    carregarDados(gps, ARQUIVO_DADOS);
+    for (int i = 0; i < gps->numCidades; i++) {
+        char *sep = strchr(gps->cidades[i].nome, ';');
+        if (sep != NULL) {
+            *sep = '\0';
+        }
     }
 
     int opcao, origem, destino, idCriado;
@@ -20,16 +28,20 @@ int main() {
     char nome[TAM_NOME];
 
     do {
-        printf("   SISTEMA DE GERENCIAMENTO DE ROTAS    \n");
-        printf("1 - Cadastrar cidade\n");
-        printf("2 - Cadastrar estrada\n");
-        printf("3 - Listar cidades e conexoes\n");
-        printf("4 - Calcular menor caminho (Dijkstra)\n");
-        printf("5 - Percorrer rede em largura (BFS)\n");
-        printf("6 - Percorrer rede em profundidade (DFS)\n");
-        printf("7 - Salvar dados em arquivo\n");
-        printf("8 - Carregar dados do arquivo\n");
-        printf("0 - Sair\n");
+        printf("\nSISTEMA DE CAMINHOS MINIMOS\n");
+        printf("1  - Cadastrar cidade\n");
+        printf("2  - Remover cidade\n");
+        printf("3  - Cadastrar estrada via dupla (peso > 0)\n");
+        printf("4  - Cadastrar conexao direcionada (origem -> destino, aceita negativo)\n");
+        printf("5  - Listar cidades e conexoes\n");
+        printf("6  - Calcular menor caminho (Dijkstra)\n");
+        printf("7  - Calcular menor caminho (Bellman-Ford / ciclo negativo)\n");
+        printf("8  - Comparar Dijkstra x Bellman-Ford\n");
+        printf("9  - Percorrer rede em largura (BFS)\n");
+        printf("10 - Percorrer rede em profundidade (DFS)\n");
+        printf("11 - Salvar dados em arquivo\n");
+        printf("12 - Carregar dados (capitais ou digite 364 para todas as cidades)\n");
+        printf("0  - Sair\n");
         printf("Escolha uma opcao: ");
 
         if (scanf("%d", &opcao) != 1) {
@@ -42,15 +54,53 @@ int main() {
         switch (opcao) {
             case 1:
                 printf("Digite o nome da cidade: ");
-                fgets(nome, sizeof(nome), stdin);
-                nome[strcspn(nome, "\n")] = '\0';
-                idCriado = cadastrarCidade(gps, nome);
-                if (idCriado != -1) {
-                    printf("Cidade '%s' cadastrada com ID [%d].\n", nome, idCriado);
+                if (fgets(nome, sizeof(nome), stdin) != NULL) {
+                    nome[strcspn(nome, "\n")] = '\0';
+                    idCriado = cadastrarCidade(gps, nome);
+                    if (idCriado != -1) {
+                        printf("Cidade '%s' cadastrada com ID [%d].\n", nome, idCriado);
+                    }
                 }
                 break;
 
-            case 2:
+            case 2: {
+                if (gps->numCidades == 0) {
+                    printf("Nenhuma cidade cadastrada para remover!\n");
+                    break;
+                }
+                int tipoRemocao = 0;
+                printf("Remover por [1] ID ou [2] Nome? ");
+                if (scanf("%d", &tipoRemocao) != 1) {
+                    limparBuffer();
+                    printf("Opcao de remocao invalida!\n");
+                    break;
+                }
+                limparBuffer();
+
+                if (tipoRemocao == 1) {
+                    listarCidades(gps);
+                    int idRemover = -1;
+                    printf("Digite o ID da cidade a remover: ");
+                    if (scanf("%d", &idRemover) == 1) {
+                        limparBuffer();
+                        removerCidade(gps, idRemover, 1);
+                    } else {
+                        limparBuffer();
+                        printf("ID invalido!\n");
+                    }
+                } else if (tipoRemocao == 2) {
+                    printf("Digite o nome da cidade a remover: ");
+                    if (fgets(nome, sizeof(nome), stdin) != NULL) {
+                        nome[strcspn(nome, "\n")] = '\0';
+                        removerCidadePorNome(gps, nome, 1);
+                    }
+                } else {
+                    printf("Opcao de remocao invalida!\n");
+                }
+                break;
+            }
+
+            case 3:
                 if (gps->numCidades < 2) {
                     printf("Cadastre pelo menos 2 cidades antes de criar estradas!\n");
                     break;
@@ -66,11 +116,27 @@ int main() {
                 cadastrarEstrada(gps, origem, destino, distancia, 1);
                 break;
 
-            case 3:
+            case 4:
+                if (gps->numCidades < 2) {
+                    printf("Cadastre pelo menos 2 cidades antes de criar conexoes!\n");
+                    break;
+                }
+                listarCidades(gps);
+                printf("Digite o ID da cidade de origem: ");
+                scanf("%d", &origem);
+                printf("Digite o ID da cidade de destino: ");
+                scanf("%d", &destino);
+                printf("Digite o peso (distancia, tempo ou custo - aceita negativo): ");
+                scanf("%f", &distancia);
+                limparBuffer();
+                cadastrarEstradaDirecionada(gps, origem, destino, distancia, 1);
+                break;
+
+            case 5:
                 listarRede(gps);
                 break;
 
-            case 4:
+            case 6:
                 if (gps->numCidades < 2) {
                     printf("Cadastre pelo menos 2 cidades para calcular rotas!\n");
                     break;
@@ -81,10 +147,38 @@ int main() {
                 printf("Digite o ID da cidade de destino: ");
                 scanf("%d", &destino);
                 limparBuffer();
-                calcularMenorCaminho(gps, origem, destino);
+                executarDijkstra(gps, origem, destino, 0);
                 break;
 
-            case 5:
+            case 7:
+                if (gps->numCidades < 2) {
+                    printf("Cadastre pelo menos 2 cidades para calcular rotas!\n");
+                    break;
+                }
+                listarCidades(gps);
+                printf("Digite o ID da cidade de origem: ");
+                scanf("%d", &origem);
+                printf("Digite o ID da cidade de destino: ");
+                scanf("%d", &destino);
+                limparBuffer();
+                executarBellmanFord(gps, origem, destino);
+                break;
+
+            case 8:
+                if (gps->numCidades < 2) {
+                    printf("Cadastre pelo menos 2 cidades para comparar!\n");
+                    break;
+                }
+                listarCidades(gps);
+                printf("Digite o ID da cidade de origem: ");
+                scanf("%d", &origem);
+                printf("Digite o ID da cidade de destino: ");
+                scanf("%d", &destino);
+                limparBuffer();
+                compararAlgoritmos(gps, origem, destino);
+                break;
+
+            case 9:
                 if (gps->numCidades == 0) {
                     printf("Nenhuma cidade cadastrada!\n");
                     break;
@@ -96,7 +190,7 @@ int main() {
                 executarBFS(gps, origem);
                 break;
 
-            case 6:
+            case 10:
                 if (gps->numCidades == 0) {
                     printf("Nenhuma cidade cadastrada!\n");
                     break;
@@ -108,12 +202,19 @@ int main() {
                 executarDFS(gps, origem);
                 break;
 
-            case 7:
+            case 11:
                 salvarDados(gps, ARQUIVO_DADOS);
                 break;
 
-            case 8:
-                if (carregarDados(gps, ARQUIVO_DADOS)) {
+            case 12: {
+                char busca[32];
+                printf("Digite '364' para mostrar todas as cidades ou ENTER para capitais: ");
+                if (fgets(busca, sizeof(busca), stdin) != NULL) {
+                    busca[strcspn(busca, "\n")] = '\0';
+                }
+
+                char *arquivoAlvo = (strcmp(busca, "364") == 0) ? "dados_gps_364.txt" : ARQUIVO_DADOS;
+                if (carregarDados(gps, arquivoAlvo)) {
                     for (int i = 0; i < gps->numCidades; i++) {
                         char *sep = strchr(gps->cidades[i].nome, ';');
                         if (sep != NULL) {
@@ -122,7 +223,8 @@ int main() {
                     }
                 }
                 break;
-                
+            }
+
             case 0:
                 printf("Encerrando sistema GPS...\n");
                 break;
