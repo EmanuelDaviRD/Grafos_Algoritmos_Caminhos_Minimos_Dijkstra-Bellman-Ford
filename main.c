@@ -37,10 +37,9 @@ int main() {
         printf("6  - Calcular menor caminho (Dijkstra)\n");
         printf("7  - Calcular menor caminho (Bellman-Ford / ciclo negativo)\n");
         printf("8  - Comparar Dijkstra x Bellman-Ford\n");
-        printf("9  - Percorrer rede em largura (BFS)\n");
-        printf("10 - Percorrer rede em profundidade (DFS)\n");
-        printf("11 - Salvar dados em arquivo\n");
-        printf("12 - Carregar dados (capitais ou digite 364 para todas as cidades)\n");
+        printf("9  - Salvar dados em arquivo\n");
+        printf("10 - Carregar dados (capitais ou digite 364 para todas as cidades)\n");
+        printf("11 - Alterar cidade ou estrada\n");
         printf("0  - Sair\n");
         printf("Escolha uma opcao: ");
 
@@ -179,34 +178,10 @@ int main() {
                 break;
 
             case 9:
-                if (gps->numCidades == 0) {
-                    printf("Nenhuma cidade cadastrada!\n");
-                    break;
-                }
-                listarCidades(gps);
-                printf("Digite o ID da cidade inicial para BFS: ");
-                scanf("%d", &origem);
-                limparBuffer();
-                executarBFS(gps, origem);
-                break;
-
-            case 10:
-                if (gps->numCidades == 0) {
-                    printf("Nenhuma cidade cadastrada!\n");
-                    break;
-                }
-                listarCidades(gps);
-                printf("Digite o ID da cidade inicial para DFS: ");
-                scanf("%d", &origem);
-                limparBuffer();
-                executarDFS(gps, origem);
-                break;
-
-            case 11:
                 salvarDados(gps, ARQUIVO_DADOS);
                 break;
 
-            case 12: {
+            case 10: {
                 char busca[32];
                 printf("Digite '364' para mostrar todas as cidades ou ENTER para capitais: ");
                 if (fgets(busca, sizeof(busca), stdin) != NULL) {
@@ -221,6 +196,80 @@ int main() {
                             *sep = '\0';
                         }
                     }
+                }
+                break;
+            }
+
+            case 11: {
+                int tipoAlteracao = 0;
+                printf("Alterar [1] Nome de cidade ou [2] Estrada? ");
+                if (scanf("%d", &tipoAlteracao) != 1) {
+                    limparBuffer();
+                    printf("Opcao de alteracao invalida!\n");
+                    break;
+                }
+                limparBuffer();
+
+                if (tipoAlteracao == 1) {
+                    if (gps->numCidades == 0) {
+                        printf("Nenhuma cidade cadastrada para alterar!\n");
+                        break;
+                    }
+                    listarCidades(gps);
+                    int idAlterar = -1;
+                    printf("Digite o ID da cidade a alterar: ");
+                    if (scanf("%d", &idAlterar) != 1) {
+                        limparBuffer();
+                        printf("ID invalido!\n");
+                        break;
+                    }
+                    limparBuffer();
+                    printf("Digite o novo nome da cidade: ");
+                    if (fgets(nome, sizeof(nome), stdin) != NULL) {
+                        nome[strcspn(nome, "\n")] = '\0';
+                        alterarNomeCidade(gps, idAlterar, nome, 1);
+                    }
+                } else if (tipoAlteracao == 2) {
+                    if (gps->numCidades < 2) {
+                        printf("Cadastre pelo menos 2 cidades antes de alterar estradas!\n");
+                        break;
+                    }
+                    listarRede(gps);
+                    int viaDupla = 1;
+                    printf("Tipo de conexao: [1] Via dupla ou [2] Direcionada (origem -> destino)? ");
+                    if (scanf("%d", &viaDupla) != 1) {
+                        limparBuffer();
+                        printf("Opcao invalida!\n");
+                        break;
+                    }
+                    limparBuffer();
+                    if (viaDupla != 1 && viaDupla != 2) {
+                        printf("Opcao invalida!\n");
+                        break;
+                    }
+                    int ehViaDupla = (viaDupla == 1) ? 1 : 0;
+                    printf("Digite o ID da cidade de origem: ");
+                    if (scanf("%d", &origem) != 1) {
+                        limparBuffer();
+                        printf("ID invalido!\n");
+                        break;
+                    }
+                    printf("Digite o ID da cidade de destino: ");
+                    if (scanf("%d", &destino) != 1) {
+                        limparBuffer();
+                        printf("ID invalido!\n");
+                        break;
+                    }
+                    printf("Digite a nova distancia/peso: ");
+                    if (scanf("%f", &distancia) != 1) {
+                        limparBuffer();
+                        printf("Valor invalido!\n");
+                        break;
+                    }
+                    limparBuffer();
+                    alterarEstrada(gps, origem, destino, distancia, ehViaDupla, 1);
+                } else {
+                    printf("Opcao de alteracao invalida!\n");
                 }
                 break;
             }

@@ -9,7 +9,7 @@
 #define MIN_ZOOM 0.5
 #define MAX_ZOOM 40.0
 #define MAX_NOS  4096
-#define SIDEBAR_WIDTH 315
+#define SIDEBAR_WIDTH 320
 
 typedef enum {
     MODO_CARRO = 0,
@@ -75,6 +75,10 @@ const char* CAPITAIS[] = {
     "Belo Horizonte - MG", "Vitoria - ES", "Rio de Janeiro - RJ",
     "Sao Paulo - SP", "Curitiba - PR", "Florianopolis - SC", "Porto Alegre - RS"
 };
+
+void recalcular_rota(AppData* app);
+void atualizar_label_zoom(AppData* app);
+void aplicar_zoom_no_ponto(AppData* app, double novoZoom, double anchorX, double anchorY);
 
 void trim_nome_cidade(char* s) {
     if (!s) return;
@@ -467,7 +471,7 @@ void draw_rotulo_cidade(cairo_t* cr, const char* nome, double sx, double sy, dou
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
         (isOrig || isDest || isHover || cap || inPath) ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
 
-    double fsize = (isOrig || isDest || isHover) ? 12.5 : (cap ? 11.5 : 10.5);
+    double fsize = (isOrig || isDest || isHover) ? 13.0 : (cap ? 11.5 : 10.5);
     if (zoom >= 8.0) fsize += 1.5;
     cairo_set_font_size(cr, fsize);
 
@@ -484,15 +488,16 @@ void draw_rotulo_cidade(cairo_t* cr, const char* nome, double sx, double sy, dou
         lx = 12.0;
     }
 
-    cairo_set_source_rgba(cr, 0.02, 0.03, 0.05, 0.96);
-    cairo_move_to(cr, lx + 1.5, ly + 1.5);
-    cairo_show_text(cr, nome);
+    draw_rounded_rect(cr, lx - 4.0, ly - ext.height - 2.0, ext.width + 8.0, ext.height + 5.0, 4.0);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.94);
+    cairo_fill(cr);
 
-    if (isOrig) cairo_set_source_rgb(cr, 0.25, 0.90, 0.65);
-    else if (isDest) cairo_set_source_rgb(cr, 1.00, 0.52, 0.52);
-    else if (inPath) cairo_set_source_rgb(cr, 0.65, 0.85, 1.00);
-    else if (cap) cairo_set_source_rgb(cr, 0.94, 0.96, 1.00);
-    else cairo_set_source_rgb(cr, 0.75, 0.81, 0.89);
+    if (isOrig) cairo_set_source_rgb(cr, 0.02, 0.45, 0.25);
+    else if (isDest) cairo_set_source_rgb(cr, 0.65, 0.06, 0.06);
+    else if (inPath) cairo_set_source_rgb(cr, 0.06, 0.25, 0.65);
+    else if (isHover) cairo_set_source_rgb(cr, 0.00, 0.00, 0.00);
+    else if (cap) cairo_set_source_rgb(cr, 0.00, 0.00, 0.00);
+    else cairo_set_source_rgb(cr, 0.12, 0.15, 0.20);
 
     cairo_move_to(cr, lx, ly);
     cairo_show_text(cr, nome);
@@ -502,7 +507,7 @@ void atualizar_fonte_lateral(AppData* app) {
     if (!app->fontCssProvider) return;
     char css[256];
     snprintf(css, sizeof(css),
-             ".route-text { color: #f3f4f6; font-size: %dpx; font-weight: 500; line-height: 1.55; }",
+             ".route-text { color: #000000; font-size: %dpx; font-weight: 600; line-height: 1.55; }",
              app->fontSizeRota);
     gtk_css_provider_load_from_string(app->fontCssProvider, css);
 
@@ -670,6 +675,82 @@ void recalcular_rota(AppData* app) {
     gtk_widget_queue_draw(app->drawingArea);
 }
 
+void on_origem_changed(GObject* obj, GParamSpec* pspec, gpointer user_data) {
+    (void)pspec;
+    AppData* app = (AppData*)user_data;
+    guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+    if ((int)sel >= 0 && (int)sel < app->mapa->numCidades) {
+        app->origemId = (int)sel;
+        recalcular_rota(app);
+    }
+}
+
+void on_destino_changed(GObject* obj, GParamSpec* pspec, gpointer user_data) {
+    (void)pspec;
+    AppData* app = (AppData*)user_data;
+    guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+    if ((int)sel >= 0 && (int)sel < app->mapa->numCidades) {
+        app->destinoId = (int)sel;
+        recalcular_rota(app);
+    }
+}
+
+void on_inverter_clicked(GtkButton* btn, gpointer user_data) {
+    (void)btn;
+    AppData* app = (AppData*)user_data;
+    if (app->origemId < 0 || app->destinoId < 0) return;
+
+    int temp = app->origemId;
+    app->origemId = app->destinoId;
+    app->destinoId = temp;
+
+    g_signal_handlers_block_by_func(app->dropOrigem, on_origem_changed, app);
+    g_signal_handlers_block_by_func(app->dropDestino, on_destino_changed, app);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(app->dropOrigem), (guint)app->origemId);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(app->dropDestino), (guint)app->destinoId);
+    g_signal_handlers_unblock_by_func(app->dropOrigem, on_origem_changed, app);
+    g_signal_handlers_unblock_by_func(app->dropDestino, on_destino_changed, app);
+
+    recalcular_rota(app);
+}
+
+gboolean on_scroll(GtkEventControllerScroll* controller, double dx, double dy, gpointer user_data) {
+    (void)controller;
+    (void)dx;
+    AppData* app = (AppData*)user_data;
+    double fator = (dy < 0) ? 1.18 : (1.0 / 1.18);
+    aplicar_zoom_no_ponto(app, app->zoom * fator, app->mouseX, app->mouseY);
+    return TRUE;
+}
+
+void on_zoom_mais(GtkButton* btn, gpointer user_data) {
+    (void)btn;
+    AppData* app = (AppData*)user_data;
+    double w = 0.0, h = 0.0;
+    obter_dimensoes_mapa(app, &w, &h);
+    aplicar_zoom_no_ponto(app, app->zoom * 1.25, w * 0.5, h * 0.5);
+}
+
+void on_zoom_menos(GtkButton* btn, gpointer user_data) {
+    (void)btn;
+    AppData* app = (AppData*)user_data;
+    double w = 0.0, h = 0.0;
+    obter_dimensoes_mapa(app, &w, &h);
+    aplicar_zoom_no_ponto(app, app->zoom / 1.25, w * 0.5, h * 0.5);
+}
+
+void on_zoom_reset(GtkButton* btn, gpointer user_data) {
+    (void)btn;
+    AppData* app = (AppData*)user_data;
+    app->panX = 0.0;
+    app->panY = 0.0;
+    app->zoom = 1.0;
+    atualizar_label_zoom(app);
+    if (app->drawingArea) {
+        gtk_widget_queue_draw(app->drawingArea);
+    }
+}
+
 gboolean on_sim_tick(gpointer user_data) {
     AppData* app = (AppData*)user_data;
     if (!app->simulando || app->tamCaminho < 2 || app->distanciaTotal <= 0.0f) {
@@ -750,16 +831,16 @@ void draw_navigation_puck(cairo_t* cr, double x, double y, double angle, ModoTra
     cairo_translate(cr, x, y);
 
     cairo_arc(cr, 0, 0, 14.0, 0, 2 * G_PI);
-    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.92);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.98);
     cairo_fill(cr);
 
     cairo_arc(cr, 0, 0, 14.0, 0, 2 * G_PI);
     if (modo == MODO_CARRO)
-        cairo_set_source_rgb(cr, 0.23, 0.51, 0.96);
+        cairo_set_source_rgb(cr, 0.12, 0.35, 0.85);
     else if (modo == MODO_BICICLETA)
-        cairo_set_source_rgb(cr, 0.96, 0.62, 0.04);
+        cairo_set_source_rgb(cr, 0.78, 0.42, 0.00);
     else
-        cairo_set_source_rgb(cr, 0.06, 0.72, 0.50);
+        cairo_set_source_rgb(cr, 0.02, 0.52, 0.35);
     cairo_set_line_width(cr, 2.4);
     cairo_stroke(cr);
 
@@ -771,7 +852,12 @@ void draw_navigation_puck(cairo_t* cr, double x, double y, double angle, ModoTra
     cairo_line_to(cr, -6.0, 5.5);
     cairo_close_path(cr);
 
-    cairo_set_source_rgb(cr, 0.98, 0.99, 1.0);
+    if (modo == MODO_CARRO)
+        cairo_set_source_rgb(cr, 0.12, 0.35, 0.85);
+    else if (modo == MODO_BICICLETA)
+        cairo_set_source_rgb(cr, 0.78, 0.42, 0.00);
+    else
+        cairo_set_source_rgb(cr, 0.02, 0.52, 0.35);
     cairo_fill(cr);
 
     cairo_restore(cr);
@@ -781,10 +867,10 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
     AppData* app = (AppData*)user_data;
     (void)area;
 
-    cairo_set_source_rgb(cr, 0.043, 0.059, 0.090);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
     cairo_paint(cr);
 
-    cairo_set_source_rgba(cr, 0.58, 0.64, 0.72, 0.055);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.06);
     cairo_set_line_width(cr, 1.0);
     double step = 56.0 * app->zoom;
     while (step > 140.0) step *= 0.5;
@@ -825,8 +911,8 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
                     continue;
                 }
 
-                cairo_set_source_rgba(cr, 0.45, 0.53, 0.65, 0.24);
-                cairo_set_line_width(cr, 1.2);
+                cairo_set_source_rgba(cr, 0.25, 0.30, 0.38, 0.32);
+                cairo_set_line_width(cr, 1.3);
                 cairo_move_to(cr, x1, y1);
                 cairo_line_to(cr, x2, y2);
                 cairo_stroke(cr);
@@ -836,7 +922,7 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
                     double my = (y1 + y2) * 0.5;
                     char kmStr[32];
                     snprintf(kmStr, sizeof(kmStr), "%.0f km", adj->distancia);
-                    cairo_set_source_rgba(cr, 0.68, 0.75, 0.85, 0.80);
+                    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
                     cairo_move_to(cr, mx + 3, my - 3);
                     cairo_show_text(cr, kmStr);
                 }
@@ -849,8 +935,8 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
 
-        cairo_set_source_rgb(cr, 0.11, 0.25, 0.52);
-        cairo_set_line_width(cr, 8.0);
+        cairo_set_source_rgba(cr, 0.12, 0.35, 0.85, 0.22);
+        cairo_set_line_width(cr, 9.0);
         for (int i = 0; i < app->tamCaminho; i++) {
             int id = app->caminho[i];
             double sx, sy;
@@ -860,7 +946,7 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
         }
         cairo_stroke(cr);
 
-        cairo_set_source_rgb(cr, 0.23, 0.51, 0.96);
+        cairo_set_source_rgb(cr, 0.12, 0.35, 0.85);
         cairo_set_line_width(cr, 4.6);
         for (int i = 0; i < app->tamCaminho; i++) {
             int id = app->caminho[i];
@@ -897,7 +983,7 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
         }
 
         if (app->distanciaPercorrida > 0.0) {
-            cairo_set_source_rgb(cr, 0.06, 0.72, 0.50);
+            cairo_set_source_rgb(cr, 0.02, 0.52, 0.35);
             cairo_set_line_width(cr, 5.2);
             for (int i = 0; i <= segAtual; i++) {
                 int id = app->caminho[i];
@@ -920,9 +1006,6 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
             city_to_screen(app, app->coordX[u], app->coordY[u], width, height, &x1, &y1);
             city_to_screen(app, app->coordX[v], app->coordY[v], width, height, &x2, &y2);
 
-            double distPx = hypot(x2 - x1, y2 - y1);
-            if (distPx < 42.0 && app->zoom < 2.2) continue;
-
             double mx = (x1 + x2) * 0.5;
             double my = (y1 + y2) * 0.5;
             char segStr[32];
@@ -930,47 +1013,26 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
 
             cairo_text_extents_t ext;
             cairo_text_extents(cr, segStr, &ext);
-            draw_rounded_rect(cr, mx - ext.width * 0.5 - 6, my - ext.height - 5, ext.width + 12, ext.height + 8, 4.0);
-            cairo_set_source_rgba(cr, 0.07, 0.10, 0.16, 0.94);
+            draw_rounded_rect(cr, mx - ext.width * 0.5 - 5.0, my - ext.height * 0.5 - 3.0,
+                              ext.width + 10.0, ext.height + 6.0, 4.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.96);
             cairo_fill_preserve(cr);
-            cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.55);
+            cairo_set_source_rgba(cr, 0.12, 0.35, 0.85, 0.55);
             cairo_set_line_width(cr, 1.0);
             cairo_stroke(cr);
 
-            cairo_set_source_rgb(cr, 0.88, 0.93, 0.99);
-            cairo_move_to(cr, mx - ext.width * 0.5, my - 2);
+            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+            cairo_move_to(cr, mx - ext.width * 0.5, my + ext.height * 0.4);
             cairo_show_text(cr, segStr);
         }
 
         draw_navigation_puck(cr, arrowX, arrowY, arrowAngle, app->modo);
-
-        if (app->distanciaPercorrida > 0.0) {
-            char badgeKm[48];
-            snprintf(badgeKm, sizeof(badgeKm), "%.1f km percorridos", app->distanciaPercorrida);
-            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, 11.0);
-            cairo_text_extents_t ext;
-            cairo_text_extents(cr, badgeKm, &ext);
-            double bx = arrowX - ext.width * 0.5;
-            double by = arrowY - 20.0;
-            draw_rounded_rect(cr, bx - 7, by - ext.height - 4, ext.width + 14, ext.height + 8, 5.0);
-            cairo_set_source_rgba(cr, 0.06, 0.14, 0.12, 0.95);
-            cairo_fill_preserve(cr);
-            cairo_set_source_rgba(cr, 0.06, 0.72, 0.50, 0.65);
-            cairo_set_line_width(cr, 1.0);
-            cairo_stroke(cr);
-
-            cairo_set_source_rgb(cr, 0.43, 0.91, 0.72);
-            cairo_move_to(cr, bx, by);
-            cairo_show_text(cr, badgeKm);
-        }
     }
 
     for (int i = 0; i < totalNos; i++) {
         double sx, sy;
         city_to_screen(app, app->coordX[i], app->coordY[i], width, height, &sx, &sy);
-
-        if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+        if (sx < -60 || sx > width + 60 || sy < -60 || sy > height + 60) continue;
 
         gboolean isOrig = (i == app->origemId);
         gboolean isDest = (i == app->destinoId);
@@ -978,119 +1040,26 @@ void on_draw(GtkDrawingArea* area, cairo_t* cr, int width, int height, gpointer 
         gboolean inPath = node_in_path(app, i);
         gboolean cap = is_capital(app->mapa->cidades[i].nome);
 
-        double radius = cap ? 4.4 : 2.8;
-        if (app->zoom >= 6.0) radius += 1.2;
-        if (inPath) radius = 5.2;
-        if (isOrig || isDest || isHover) radius = 7.4;
+        double radius = (isOrig || isDest || isHover) ? 7.5 : (inPath ? 6.0 : (cap ? 5.2 : 3.8));
 
         cairo_arc(cr, sx, sy, radius, 0, 2 * G_PI);
-        if (isOrig) cairo_set_source_rgb(cr, 0.06, 0.72, 0.50);
-        else if (isDest) cairo_set_source_rgb(cr, 0.94, 0.27, 0.27);
-        else if (inPath) cairo_set_source_rgb(cr, 0.35, 0.65, 1.00);
-        else if (cap) cairo_set_source_rgb(cr, 0.88, 0.92, 0.98);
-        else cairo_set_source_rgba(cr, 0.58, 0.66, 0.78, 0.75);
-        cairo_fill(cr);
+        if (isOrig) cairo_set_source_rgb(cr, 0.02, 0.52, 0.35);
+        else if (isDest) cairo_set_source_rgb(cr, 0.78, 0.10, 0.10);
+        else if (inPath) cairo_set_source_rgb(cr, 0.12, 0.35, 0.85);
+        else if (isHover) cairo_set_source_rgb(cr, 0.78, 0.42, 0.00);
+        else if (cap) cairo_set_source_rgb(cr, 0.00, 0.00, 0.00);
+        else cairo_set_source_rgb(cr, 0.35, 0.40, 0.48);
+        cairo_fill_preserve(cr);
 
-        if (cap || inPath || isOrig || isDest || isHover) {
-            cairo_arc(cr, sx, sy, radius, 0, 2 * G_PI);
-            if (isOrig || isDest) {
-                cairo_set_source_rgb(cr, 0.98, 0.99, 1.0);
-                cairo_set_line_width(cr, 2.0);
-            } else if (inPath) {
-                cairo_set_source_rgb(cr, 0.15, 0.39, 0.92);
-                cairo_set_line_width(cr, 2.0);
-            } else {
-                cairo_set_source_rgb(cr, 0.05, 0.08, 0.12);
-                cairo_set_line_width(cr, 1.3);
-            }
-            cairo_stroke(cr);
-        }
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        cairo_set_line_width(cr, 1.6);
+        cairo_stroke(cr);
 
-        gboolean showLabel = isOrig || isDest || isHover || cap ||
-                             (inPath && app->zoom >= 1.25) ||
-                             (app->zoom >= 1.55);
-
-        if (showLabel) {
+        if (isOrig || isDest || isHover || inPath || cap || app->zoom >= 3.0) {
             draw_rotulo_cidade(cr, app->mapa->cidades[i].nome, sx, sy, radius,
                                width, isOrig, isDest, isHover, inPath, cap, app->zoom);
         }
     }
-}
-
-void on_origem_changed(GObject* obj, GParamSpec* pspec, gpointer user_data) {
-    (void)pspec;
-    AppData* app = (AppData*)user_data;
-    guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-    if (sel != GTK_INVALID_LIST_POSITION && (int)sel < app->mapa->numCidades) {
-        app->origemId = (int)sel;
-        recalcular_rota(app);
-    }
-}
-
-void on_destino_changed(GObject* obj, GParamSpec* pspec, gpointer user_data) {
-    (void)pspec;
-    AppData* app = (AppData*)user_data;
-    guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-    if (sel != GTK_INVALID_LIST_POSITION && (int)sel < app->mapa->numCidades) {
-        app->destinoId = (int)sel;
-        recalcular_rota(app);
-    }
-}
-
-void on_inverter_clicked(GtkButton* btn, gpointer user_data) {
-    (void)btn;
-    AppData* app = (AppData*)user_data;
-    if (!app->mapa || app->mapa->numCidades < 2) return;
-
-    int temp = app->origemId;
-    app->origemId = app->destinoId;
-    app->destinoId = temp;
-
-    g_signal_handlers_block_by_func(app->dropOrigem, on_origem_changed, app);
-    g_signal_handlers_block_by_func(app->dropDestino, on_destino_changed, app);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(app->dropOrigem), (guint)app->origemId);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(app->dropDestino), (guint)app->destinoId);
-    g_signal_handlers_unblock_by_func(app->dropOrigem, on_origem_changed, app);
-    g_signal_handlers_unblock_by_func(app->dropDestino, on_destino_changed, app);
-
-    recalcular_rota(app);
-}
-
-void on_zoom_mais(GtkButton* btn, gpointer user_data) {
-    (void)btn;
-    AppData* app = (AppData*)user_data;
-    double w = 0.0, h = 0.0;
-    obter_dimensoes_mapa(app, &w, &h);
-    aplicar_zoom_no_ponto(app, app->zoom * 1.25, w * 0.50, h * 0.50);
-}
-
-void on_zoom_menos(GtkButton* btn, gpointer user_data) {
-    (void)btn;
-    AppData* app = (AppData*)user_data;
-    double w = 0.0, h = 0.0;
-    obter_dimensoes_mapa(app, &w, &h);
-    aplicar_zoom_no_ponto(app, app->zoom / 1.25, w * 0.50, h * 0.50);
-}
-
-void on_zoom_reset(GtkButton* btn, gpointer user_data) {
-    (void)btn;
-    AppData* app = (AppData*)user_data;
-    app->zoom = 1.0;
-    app->panX = 0.0;
-    app->panY = 0.0;
-    atualizar_label_zoom(app);
-    if (app->drawingArea) {
-        gtk_widget_queue_draw(app->drawingArea);
-    }
-}
-
-gboolean on_scroll(GtkEventControllerScroll* controller, double dx, double dy, gpointer user_data) {
-    (void)controller;
-    (void)dx;
-    AppData* app = (AppData*)user_data;
-    double fator = (dy < 0) ? 1.18 : (1.0 / 1.18);
-    aplicar_zoom_no_ponto(app, app->zoom * fator, app->mouseX, app->mouseY);
-    return TRUE;
 }
 
 void on_motion(GtkEventControllerMotion* controller, double x, double y, gpointer user_data) {
@@ -1237,28 +1206,29 @@ void activate(GtkApplication* app_gtk, gpointer user_data) {
 
     GtkCssProvider* css = gtk_css_provider_new();
     gtk_css_provider_load_from_string(css,
-        "window, .background { background-color: #0b0f17; color: #f3f4f6; }"
-        ".panel { background-color: #111827; border-right: 1px solid #1f2937; }"
-        ".card { background-color: #172033; border: 1px solid #24324d; border-radius: 10px; padding: 8px; }"
-        ".title { font-size: 18px; font-weight: 700; color: #f9fafb; }"
-        ".subtitle { font-size: 11px; color: #9ca3af; }"
-        ".section-lbl { font-size: 12px; font-weight: 700; color: #cbd5e1; }"
-        ".metric-val { font-size: 14px; font-weight: 700; color: #f8fafc; }"
-        ".metric-lbl { font-size: 11px; color: #9ca3af; }"
-        ".badge-ok { background-image: none; background-color: #064e3b; color: #6ee7b7; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; }"
-        ".floating-box { background-image: none; background-color: #111827; border: 1px solid #24324d; border-radius: 10px; padding: 6px 10px; }"
-        "button, button.secondary { background-image: none; background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; }"
-        "button label, button.secondary label { color: #f8fafc; }"
-        "button:hover, button.secondary:hover { background-image: none; background-color: #273549; color: #ffffff; }"
-        "button:checked, button.secondary:checked { background-image: none; background-color: #2563eb; color: #ffffff; border-color: #3b82f6; }"
+        "window, .background { background-color: #ffffff; color: #000000; }"
+        ".panel { background-color: #ffffff; border-right: 1px solid #d1d5db; }"
+        ".card { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px; }"
+        ".title { font-size: 19px; font-weight: 800; color: #000000; }"
+        ".subtitle { font-size: 11px; font-weight: 600; color: #374151; }"
+        ".section-lbl { font-size: 12px; font-weight: 700; color: #000000; }"
+        ".metric-val { font-size: 14px; font-weight: 800; color: #000000; }"
+        ".metric-lbl { font-size: 11px; font-weight: 600; color: #374151; }"
+        ".badge-ok { background-image: none; background-color: #dcfce7; color: #064e3b; border: 1px solid #86efac; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; }"
+        ".floating-box { background-image: none; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 6px 10px; }"
+        "button, button.secondary { background-image: none; background-color: #ffffff; color: #000000; border: 1px solid #94a3b8; border-radius: 8px; padding: 5px 8px; font-weight: 600; }"
+        "button label, button.secondary label { color: #000000; }"
+        "button:hover, button.secondary:hover { background-image: none; background-color: #f1f5f9; color: #000000; border-color: #64748b; }"
+        "button:checked, button.secondary:checked { background-image: none; background-color: #1d4ed8; color: #ffffff; border-color: #1e40af; }"
         "button:checked label, button.secondary:checked label { color: #ffffff; }"
-        "button.primary { background-image: none; background-color: #2563eb; color: #ffffff; border: 1px solid #3b82f6; font-weight: 700; border-radius: 8px; padding: 7px 10px; }"
+        "button.primary { background-image: none; background-color: #1d4ed8; color: #ffffff; border: 1px solid #1e40af; font-weight: 700; border-radius: 8px; padding: 7px 10px; }"
         "button.primary label { color: #ffffff; }"
-        "button.primary:hover { background-image: none; background-color: #1d4ed8; color: #ffffff; }"
-        "dropdown > button, dropdown > button > box, combobox > box { background-image: none; background-color: #172033; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; }"
-        "dropdown > button label { color: #f8fafc; }"
-        "progressbar progress { background-image: none; background-color: #10b981; border-radius: 6px; min-height: 8px; }"
-        "progressbar trough { background-image: none; background-color: #1e293b; border-radius: 6px; min-height: 8px; }"
+        "button.primary:hover { background-image: none; background-color: #1e40af; color: #ffffff; }"
+        "dropdown > button, dropdown > button > box, combobox > box { background-image: none; background-color: #ffffff; color: #000000; border: 1px solid #94a3b8; border-radius: 8px; }"
+        "dropdown > button label { color: #000000; font-weight: 600; }"
+        "popover contents { background-color: #ffffff; color: #000000; border: 1px solid #cbd5e1; }"
+        "progressbar progress { background-image: none; background-color: #059669; border-radius: 6px; min-height: 8px; }"
+        "progressbar trough { background-image: none; background-color: #e5e7eb; border-radius: 6px; min-height: 8px; }"
     );
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION
@@ -1271,7 +1241,7 @@ void activate(GtkApplication* app_gtk, gpointer user_data) {
     );
 
     app->win = gtk_application_window_new(app_gtk);
-    gtk_window_set_title(GTK_WINDOW(app->win), "Sistema de Navegacao GPS — Malha Rodoviaria Nacional");
+    gtk_window_set_title(GTK_WINDOW(app->win), "Sistema de Navegacao GPS - Malha Rodoviaria Nacional");
     gtk_window_set_default_size(GTK_WINDOW(app->win), 1360, 820);
     g_signal_connect(app->win, "close-request", G_CALLBACK(on_window_close), app);
 
@@ -1307,7 +1277,7 @@ void activate(GtkApplication* app_gtk, gpointer user_data) {
     gtk_widget_add_css_class(lblTitle, "title");
     gtk_box_append(GTK_BOX(titleBox), lblTitle);
 
-    GtkWidget* lblSub = gtk_label_new("Malha Rodoviaria • Dijkstra");
+    GtkWidget* lblSub = gtk_label_new("Malha Rodoviaria - Dijkstra");
     gtk_widget_set_halign(lblSub, GTK_ALIGN_START);
     gtk_widget_add_css_class(lblSub, "subtitle");
     gtk_box_append(GTK_BOX(titleBox), lblSub);

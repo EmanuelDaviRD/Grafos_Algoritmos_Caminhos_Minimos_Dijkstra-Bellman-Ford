@@ -4,68 +4,6 @@
 #include <float.h>
 #include "GPS.H"
 
-typedef struct NoAux {
-    int vertice;
-    struct NoAux *prox;
-} NoAux;
-
-typedef struct {
-    NoAux *inicio;
-    NoAux *fim;
-} FilaAux;
-
-typedef struct {
-    NoAux *topo;
-} PilhaAux;
-
-void initFila(FilaAux *f) { 
-    f->inicio = NULL;
-    f->fim = NULL;
-}
-
-void enqueue(FilaAux *f, int v) {//enfileirar
-    NoAux *novo = malloc(sizeof(NoAux));
-    if (novo == NULL) return;
-    novo->vertice = v;
-    novo->prox = NULL;
-    if (f->inicio == NULL)
-        f->inicio = novo;
-    else
-        f->fim->prox = novo;
-    f->fim = novo;
-}
-
-int dequeue(FilaAux *f) {//desenfileirar
-    if (f->inicio == NULL) return -1;
-    NoAux *temp = f->inicio;
-    int v = temp->vertice;
-    f->inicio = f->inicio->prox;
-    if (f->inicio == NULL) f->fim = NULL;
-    free(temp);
-    return v;
-}
-
-void initPilha(PilhaAux *p) {
-    p->topo = NULL;
-}
-
-void push(PilhaAux *p, int v) {//novo elemento no topo
-    NoAux *novo = malloc(sizeof(NoAux));
-    if (novo == NULL) return;
-    novo->vertice = v;
-    novo->prox = p->topo;
-    p->topo = novo;
-}
-
-int pop(PilhaAux *p) {//remove elemento do topo
-    if (p->topo == NULL) return -1;
-    NoAux *temp = p->topo;
-    int v = temp->vertice;
-    p->topo = p->topo->prox;
-    free(temp);
-    return v;
-}
-
 Grafo *criarGrafo(int capacidadeInicial) {
     if (capacidadeInicial <= 0) capacidadeInicial = 10;
 
@@ -121,6 +59,32 @@ int cadastrarCidade(Grafo *g, char *nome) {
     g->numCidades++;
 
     return id;
+}
+
+int alterarNomeCidade(Grafo *g, int id, char *novoNome, int exibirMensagem) {
+    if (g == NULL || id < 0 || id >= g->numCidades) {
+        if (exibirMensagem) printf("ID de cidade invalido!\n");
+        return 0;
+    }
+
+    if (novoNome == NULL || strlen(novoNome) == 0) {
+        if (exibirMensagem) printf("Nome invalido!\n");
+        return 0;
+    }
+
+    int existente = buscarCidadePorNome(g, novoNome);
+    if (existente != -1 && existente != id) {
+        if (exibirMensagem) printf("Ja existe outra cidade com o nome '%s'!\n", novoNome);
+        return 0;
+    }
+
+    strncpy(g->cidades[id].nome, novoNome, TAM_NOME - 1);
+    g->cidades[id].nome[TAM_NOME - 1] = '\0';
+
+    if (exibirMensagem) {
+        printf("Cidade [%d] atualizada para '%s'.\n", id, g->cidades[id].nome);
+    }
+    return 1;
 }
 
 void removerArestasDeVertice(Grafo *g, int id) {
@@ -271,6 +235,58 @@ void cadastrarEstrada(Grafo *g, int origem, int destino, float distancia, int ex
         printf("Estrada cadastrada: %s <-> %s (%.2f km)\n",
                g->cidades[origem].nome, g->cidades[destino].nome, distancia);
     }
+}
+
+int atualizarArestaUnica(Grafo *g, int origem, int destino, float novaDistancia) {
+    Aresta *aux = g->cidades[origem].listaAdj;
+    while (aux != NULL) {
+        if (aux->destino == destino) {
+            aux->distancia = novaDistancia;
+            return 1;
+        }
+        aux = aux->prox;
+    }
+    return 0;
+}
+
+int alterarEstrada(Grafo *g, int origem, int destino, float novaDistancia, int viaDupla, int exibirMensagem) {
+    if (g == NULL || origem < 0 || origem >= g->numCidades || destino < 0 || destino >= g->numCidades) {
+        if (exibirMensagem) printf("ID de cidade invalido!\n");
+        return 0;
+    }
+
+    if (origem == destino) {
+        if (exibirMensagem) printf("Origem e destino devem ser cidades diferentes!\n");
+        return 0;
+    }
+
+    if (viaDupla && novaDistancia <= 0.0f) {
+        if (exibirMensagem) printf("Para via dupla, a distancia deve ser maior que zero!\n");
+        return 0;
+    }
+
+    int okIda = atualizarArestaUnica(g, origem, destino, novaDistancia);
+    int okVolta = 1;
+
+    if (viaDupla) {
+        okVolta = atualizarArestaUnica(g, destino, origem, novaDistancia);
+    }
+
+    if (!okIda && (!viaDupla || !okVolta)) {
+        if (exibirMensagem) printf("Conexao nao encontrada entre as cidades informadas!\n");
+        return 0;
+    }
+
+    if (exibirMensagem) {
+        if (viaDupla) {
+            printf("Estrada via dupla atualizada: %s <-> %s (%.2f km)\n",
+                   g->cidades[origem].nome, g->cidades[destino].nome, novaDistancia);
+        } else {
+            printf("Conexao direcionada atualizada: %s -> %s (peso: %.2f)\n",
+                   g->cidades[origem].nome, g->cidades[destino].nome, novaDistancia);
+        }
+    }
+    return 1;
 }
 
 int possuiPesoNegativo(Grafo *g) {
@@ -532,81 +548,6 @@ void compararAlgoritmos(Grafo *g, int origem, int destino) {
     }
 
     executarBellmanFord(g, origem, destino);
-}
-
-void executarBFS(Grafo *g, int origem) {
-    if (origem < 0 || origem >= g->numCidades) {
-        printf("ID de cidade invalido!\n");
-        return;
-    }
-
-    int *visitado = (int *) calloc(g->numCidades, sizeof(int));
-    if (visitado == NULL) return;
-
-    FilaAux f;
-    initFila(&f);
-
-    visitado[origem] = 1;
-    enqueue(&f, origem);
-
-    printf("\n--- BUSCA EM LARGURA (BFS) A PARTIR DE %s ---\n", g->cidades[origem].nome);
-    while (f.inicio != NULL) {
-        int u = dequeue(&f);
-        printf("%s", g->cidades[u].nome);
-
-        Aresta *adj = g->cidades[u].listaAdj;
-        while (adj != NULL) {
-            int v = adj->destino;
-            if (!visitado[v]) {
-                visitado[v] = 1;
-                enqueue(&f, v);
-            }
-            adj = adj->prox;
-        }
-
-        if (f.inicio != NULL) printf(" -> ");
-    }
-    printf("\n");
-
-    free(visitado);
-}
-
-void executarDFS(Grafo *g, int origem) {
-    if (origem < 0 || origem >= g->numCidades) {
-        printf("ID de cidade invalido!\n");
-        return;
-    }
-
-    int *visitado = (int *) calloc(g->numCidades, sizeof(int));
-    if (visitado == NULL) return;
-
-    PilhaAux p;
-    initPilha(&p);
-    push(&p, origem);
-
-    printf("\n--- BUSCA EM PROFUNDIDADE (DFS) A PARTIR DE %s ---\n", g->cidades[origem].nome);
-    int primeiro = 1;
-    while (p.topo != NULL) {
-        int u = pop(&p);
-
-        if (!visitado[u]) {
-            visitado[u] = 1;
-            if (!primeiro) printf(" -> ");
-            printf("%s", g->cidades[u].nome);
-            primeiro = 0;
-
-            Aresta *adj = g->cidades[u].listaAdj;
-            while (adj != NULL) {
-                if (!visitado[adj->destino]) {
-                    push(&p, adj->destino);
-                }
-                adj = adj->prox;
-            }
-        }
-    }
-    printf("\n");
-
-    free(visitado);
 }
 
 void limparArestas(Grafo *g) {
